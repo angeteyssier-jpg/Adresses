@@ -255,6 +255,7 @@
             color: var(--primary);
             font-weight: 500;
         }
+        .detail-box-simple.empty { color: var(--text-sec); font-style: italic; font-weight: 400; }
         .actions-container { display: flex; gap: 15px; margin: 20px 0; flex-shrink: 0; justify-content: center; }
         .action-btn {
             flex: 0 1 45%;
@@ -503,7 +504,7 @@
                     <button class="backup-btn restore" onclick="triggerImport()" title="Restaurer">📂</button>
                 </div>
             </div>
-            <input type="text" id="search-bar" placeholder="Rechercher dans les adresses...">
+            <input type="text" id="search-bar" placeholder="Rechercher (nom, adresse, tél, email, infos...)">
             <div id="cat-filter-container">
                 <select id="cat-filter" class="cat-select" onchange="renderList()">
                     <option value="all">Toutes les cat.</option>
@@ -532,7 +533,7 @@
             <div class="section-label">Adresse GPS</div>
             <div class="detail-box-simple" id="d-query"></div>
 
-            <div class="actions-container">
+            <div class="actions-container" id="d-gps-actions">
                 <a href="#" target="_blank" class="action-btn btn-waze" id="btn-waze">Waze</a>
                 <a href="#" target="_blank" class="action-btn btn-maps" id="btn-maps">Maps</a>
             </div>
@@ -647,7 +648,15 @@
         let categories = [];
         const DEFAULT_CAT_NAME = "Aucune catégorie";
         let currentId = null;
-        
+
+        // Protège le texte inséré dans le HTML (apostrophes, guillemets, <, >, &)
+        function esc(s) {
+            return (s == null ? "" : String(s))
+                .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+        }
+        const FIELD_LABELS = { phone1: 'Tél 1', phone2: 'Tél 2', email1: 'Email 1', email2: 'Email 2' };
+
         // Listes temporaires de diffusion (non sauvegardées)
         let broadcastListMail = [];
         let broadcastListSms = [];
@@ -681,6 +690,7 @@
             let changed = false;
             addresses.forEach(addr => {
                 if (addr.isFav === undefined) { addr.isFav = false; changed = true; }
+                if (typeof addr.query !== 'string') { addr.query = ""; changed = true; }
                 if (!addr.phone1) { addr.phone1 = ""; changed = true; }
                 if (!addr.phone2) { addr.phone2 = ""; changed = true; }
                 if (!addr.email1) { addr.email1 = ""; changed = true; }
@@ -740,9 +750,21 @@
             let finalList = [];
 
             if (searchText !== "") {
+                // Recherche dans tous les champs (sans accents ni majuscules)
+                const norm = s => (s || "").toString().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+                // Pour les t\u00e9l\u00e9phones : "0612" trouve aussi "06 12 34 56 78" ou "06.12.34.56.78"
+                const searchDigits = searchText.replace(/[\s.\-\/()+]/g, "");
+                const isPhoneSearch = /^\d+$/.test(searchDigits);
                 finalList = addresses.filter(addr => {
-                    const titleNorm = (addr.title || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-                    return titleNorm.includes(searchText);
+                    const cat = categories.find(c => c.id == addr.categoryId);
+                    // "Aucune catégorie" exclu : sinon chercher "cat" ou "une" sortirait toutes les fiches non classées
+                    const catName = (cat && cat.name !== DEFAULT_CAT_NAME) ? cat.name : "";
+                    const champs = [addr.title, addr.query, addr.info, addr.email1, addr.email2, addr.phone1, addr.phone2, catName];
+                    if (champs.some(v => norm(v).includes(searchText))) return true;
+                    if (isPhoneSearch) {
+                        return [addr.phone1, addr.phone2].some(p => (p || "").replace(/\D/g, "").includes(searchDigits));
+                    }
+                    return false;
                 });
                 finalList.sort((a, b) => a.title.localeCompare(b.title, 'fr', { sensitivity: 'base' }));
             } else {
@@ -771,7 +793,7 @@
                 item.innerHTML = `
                     <div class="fav-icon ${favClass}">${favStar}</div>
                     <div class="item-content">
-                        <div class="address-title">${addr.title}</div>
+                        <div class="address-title">${esc(addr.title)}</div>
                     </div>
                 `;
                 item.onclick = () => openDetail(addr.id);
@@ -783,7 +805,7 @@
         function createContactRow(type, value, label, addrId, fieldKey) {
             const isMail = type === 'mail';
             // CORRECTION ICI : Pas de $ superflu dans les URLs
-            const href = isMail ? `mailto:${value}` : `tel:${value}`;
+            const href = isMail ? `mailto:${esc(value)}` : `tel:${esc(value)}`;
             const btnClass = isMail ? 'btn-mail' : 'btn-call';
             const actionLabel = isMail ? 'Mail' : 'Tel';
             
@@ -796,23 +818,27 @@
 
             let extraBtns = '';
             if (!isMail) {
-                extraBtns = `<button class="contact-action-btn btn-sms" onclick="window.location.href='sms:${value}'">SMS</button>`;
+                extraBtns = `<a href="sms:${esc(value)}" class="contact-action-btn btn-sms">SMS</a>`;
             }
 
             // CORRECTION ICI : Tous les ${variable} sont propres, sans $ devant
             return `
             <div class="contact-row">
-                <div class="contact-text">${label}: ${value}</div>
+                <div class="contact-text">${esc(label)}: ${esc(value)}</div>
                 <div class="contact-actions">
                     <a href="${href}" class="contact-action-btn ${btnClass}">${actionLabel}</a>
                     ${extraBtns}
-                    <button class="contact-action-btn ${listBtnClass}" onclick="toggleBroadcastList('${type}', '${value}', '${label}', ${addrId}, this)">${listBtnText}</button>
+                    <button class="contact-action-btn ${listBtnClass}" onclick="toggleBroadcastList('${type}', '${fieldKey}', ${addrId}, this)">${listBtnText}</button>
                 </div>
             </div>`;
         }
-        function toggleBroadcastList(type, value, label, addrId, btnElement) {
+        // On passe le nom du champ (phone1, email2...) et non sa valeur : plus de souci d'apostrophe dans le onclick
+        function toggleBroadcastList(type, fieldKey, addrId, btnElement) {
             const addr = addresses.find(a => a.id === addrId);
             if (!addr) return;
+            const value = (addr[fieldKey] || "").trim();
+            const label = FIELD_LABELS[fieldKey] || fieldKey;
+            if (!value) return;
 
             if (type === 'mail') {
                 const idx = broadcastListMail.findIndex(item => item.addrId === addrId && item.value === value);
@@ -850,11 +876,22 @@
             document.getElementById('d-title').textContent = addr.title;
             document.getElementById('d-fav-star').style.display = addr.isFav ? 'block' : 'none';
             document.getElementById('d-info').textContent = addr.info || "Aucune information.";
-            document.getElementById('d-query').textContent = addr.query;
-
-            const encoded = encodeURIComponent(addr.query);
-            document.getElementById('btn-waze').href = `https://waze.com/ul?q=${encoded}`;
-            document.getElementById('btn-maps').href = `https://www.google.com/maps/search/?api=1&query=${encoded}`;
+            // Adresse GPS facultative : si vide, message grisé et boutons Waze/Maps masqués
+            const queryBox = document.getElementById('d-query');
+            const gpsActions = document.getElementById('d-gps-actions');
+            const query = (addr.query || "").trim();
+            if (query !== "") {
+                queryBox.textContent = query;
+                queryBox.classList.remove('empty');
+                const encoded = encodeURIComponent(query);
+                document.getElementById('btn-waze').href = `https://waze.com/ul?q=${encoded}`;
+                document.getElementById('btn-maps').href = `https://www.google.com/maps/search/?api=1&query=${encoded}`;
+                gpsActions.style.display = 'flex';
+            } else {
+                queryBox.textContent = "Aucune adresse";
+                queryBox.classList.add('empty');
+                gpsActions.style.display = 'none';
+            }
 
             // --- TÉLÉPHONES ---
             const phonesContainer = document.getElementById('container-phones');
@@ -902,7 +939,7 @@
             document.getElementById('f-id').value = addr.id;
             document.getElementById('f-title').value = addr.title;
             document.getElementById('f-cat').value = addr.categoryId;
-            document.getElementById('f-query').value = addr.query;
+            document.getElementById('f-query').value = addr.query || '';
             document.getElementById('f-fav').checked = addr.isFav || false;
             document.getElementById('f-phone1').value = addr.phone1 || '';
             document.getElementById('f-phone2').value = addr.phone2 || '';
@@ -938,7 +975,7 @@
             const idVal = document.getElementById('f-id').value;
             const title = document.getElementById('f-title').value.trim();
             const query = document.getElementById('f-query').value.trim();
-            if (!title || !query) { alert("Titre et Adresse obligatoires."); return; }
+            if (!title) { alert("Titre obligatoire."); return; }
 
             const newData = {
                 title: title,
@@ -1002,7 +1039,7 @@
                 } else {
                     actionsHtml = `<span style="font-size:12px; color:#8E8E93; font-style:italic;">Système</span>`;
                 }
-                item.innerHTML = `<div class="cat-name">${cat.name}</div>${actionsHtml}`;
+                item.innerHTML = `<div class="cat-name">${esc(cat.name)}</div>${actionsHtml}`;
                 container.appendChild(item);
             });
         }
@@ -1089,8 +1126,8 @@
                 div.className = 'broadcast-list-item';
                 div.innerHTML = `
                     <div class="broadcast-item-info">
-                        <div class="broadcast-item-title">${item.title}</div>
-                        <div class="broadcast-item-val">${item.label}: ${item.value}</div>
+                        <div class="broadcast-item-title">${esc(item.title)}</div>
+                        <div class="broadcast-item-val">${esc(item.label)}: ${esc(item.value)}</div>
                     </div>
                     <button class="btn-remove-item" onclick="removeFromBroadcast('${type}', ${index})">Supprimer</button>
                 `;
