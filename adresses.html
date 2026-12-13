@@ -884,7 +884,9 @@
                 queryBox.textContent = query;
                 queryBox.classList.remove('empty');
                 const encoded = encodeURIComponent(query);
-                document.getElementById('btn-waze').href = `https://waze.com/ul?q=${encoded}`;
+                // document.getElementById('btn-waze').href = `https://waze.com/ul?q=${encoded}`;
+                // document.getElementById('btn-waze').href = `https://waze.com{encoded}`;
+                document.getElementById('btn-waze').href = `waze://?q=${encoded}&navigate=yes`;
                 document.getElementById('btn-maps').href = `https://www.google.com/maps/search/?api=1&query=${encoded}`;
                 gpsActions.style.display = 'flex';
             } else {
